@@ -1,7 +1,7 @@
 # 分秒必争 · FunTime
 
 <p align="center">
-  <img src="utools/logo.png" width="96" height="96" alt="FunTime" />
+  <img src="https://farfarfun.com/brand/png/icon/funtime-256.png" width="96" height="96" alt="FunTime" />
 </p>
 
 **完全离线**的 uTools 精密计时与世界时钟工作台：集多任务倒计时、番茄专注钟、毫秒级秒表记次、28 城世界时钟与跨时区会议滑块、**桌面置顶悬浮小窗**、日期间隔与偏移推算以及 uTools AI / MCP 工具于一体。
