@@ -9,8 +9,8 @@
   --border-strong: #cbd7da;
   --text-primary: #0f172a;
   --text-secondary: #475569;
-  --text-muted: #64748b;
-  --accent: #087368;
+  --text-muted: #536579;
+  --accent: #07675d;
   --accent-hover: #066157;
   --accent-deep: #115e59;
   --accent-soft: rgba(13, 148, 136, 0.13);
@@ -313,14 +313,15 @@ button:focus-visible,
   transition: background 0.14s, color 0.14s;
 }
 
-.seg-btn.active {
+.seg-btn.active,
+.seg-btn[aria-pressed='true'] {
   background: var(--bg-panel);
   color: var(--accent);
   font-weight: 600;
   box-shadow: var(--shadow-sm);
 }
 
-.seg-btn:hover:not(.active) {
+.seg-btn:hover:not(.active, [aria-pressed='true']) {
   color: var(--text-primary);
 }
 

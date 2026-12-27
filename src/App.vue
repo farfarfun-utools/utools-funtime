@@ -674,6 +674,7 @@ onBeforeUnmount(() => {
             type="button"
             class="btn btn-sm btn-primary"
             data-testid="topbar-float-btn"
+            :title="t(state.settings.locale, 'action.floatWindow')"
             @click="
               openFloatingWidget(
                 state.activeView === 'stopwatch'

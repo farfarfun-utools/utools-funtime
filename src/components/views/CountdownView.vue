@@ -134,13 +134,13 @@ function handlePresetClick(preset: (typeof COUNTDOWN_PRESETS)[number]) {
     <!-- Left Hero Chronometer Ring -->
     <section class="card hero-card">
       <div class="hero-header">
-        <div class="seg-group" role="tablist">
+        <div class="seg-group" role="group" :aria-label="locale === 'en' ? 'Pomodoro presets' : '番茄钟预设'">
           <button
             v-for="mode in POMODORO_MODES"
             :key="mode.kind"
             type="button"
             class="seg-btn"
-            :class="{ active: activeTimer.kind === mode.kind && activeTimer.durationMs === mode.durationMs }"
+            :aria-pressed="activeTimer.kind === mode.kind && activeTimer.durationMs === mode.durationMs"
             @click="
               emit('apply-pomodoro', {
                 kind: mode.kind,
