@@ -1,5 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it } from 'vitest'
+import type { FunTimeBridge, FunTimeEnterAction } from '../src/env'
+import { nextTick } from 'vue'
 import App from '../src/App.vue'
 import WidgetApp from '../src/WidgetApp.vue'
 
@@ -109,6 +111,49 @@ describe('FunTime App and WidgetApp UI', () => {
     await wrapper.find('[data-testid="world-search-clear"]').trigger('click')
     expect((search.element as HTMLInputElement).value).toBe('')
 
+    wrapper.unmount()
+  })
+
+  it('routes world-clock commands, blocks invalid times and requires a choice before copying', async () => {
+    let enter!: (action: FunTimeEnterAction) => void
+    window.funtime = { onEnter: callback => { enter = callback; return () => {} } } as FunTimeBridge
+    let copied = ''
+    window.utools = { copyText: text => { copied = text; return true } }
+    const wrapper = mount(App)
+    const timers = wrapper.findAll('.timer-row').length
+    enter({ code: 'time-worldclock', type: 'text', payload: '世界时钟' })
+    await nextTick()
+    await wrapper.get('.ref-select').setValue('America/New_York')
+    await wrapper.get('.meeting-date').setValue('2026-03-08')
+    await wrapper.get('.meeting-time').setValue('02:30')
+    const copy = wrapper.get('[data-testid="copy-schedule-btn"]')
+    expect(copy.attributes('disabled')).toBeDefined()
+    expect(wrapper.findAll('.planner-row')).toHaveLength(0)
+    await wrapper.get('.meeting-date').setValue('2026-11-01')
+    await wrapper.get('.meeting-time').setValue('01:30')
+    expect(copy.attributes('disabled')).toBeDefined()
+    const options = wrapper.findAll('.time-status button')
+    expect(options).toHaveLength(2)
+    await options[0].trigger('click')
+    await copy.trigger('click')
+    expect(copied).toContain('13:30')
+    await options[1].trigger('click')
+    await copy.trigger('click')
+    expect(copied).toContain('14:30')
+    for (const index of [0, 1, 2]) await wrapper.findAll('.participate')[index].setValue(false)
+    expect(wrapper.findAll('.participate')[3].attributes('disabled')).toBeDefined()
+    await wrapper.get('.common-slots button').trigger('click')
+    await copy.trigger('click')
+    expect(copied).toContain('纽约')
+    expect(copied).toContain('洛杉矶')
+    expect(copied).not.toContain('上海')
+    await wrapper.get('.meeting-time').setValue('01:30')
+    await wrapper.get('.meeting-date').setValue('2027-11-07')
+    expect(copy.attributes('disabled')).toBeDefined()
+    enter({ code: 'time-quick', type: 'regex', payload: '1h30m' })
+    await nextTick()
+    expect(wrapper.findAll('.timer-row')).toHaveLength(timers + 1)
+    expect(wrapper.get('[data-testid="countdown-display"]').text()).toMatch(/^01:30:00|01:29:59/)
     wrapper.unmount()
   })
 })

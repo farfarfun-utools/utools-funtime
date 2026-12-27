@@ -18,6 +18,9 @@ import {
 } from '../src/lib/time'
 import {
   buildMeetingPlannerRows,
+  commonWorkSlots,
+  dateTimeOptions,
+  formatRelativeOffset,
   convertTimezoneDateTime,
   formatMeetingScheduleText,
   formatUtcOffset,
@@ -171,12 +174,12 @@ describe('world clock and timezone conversion', () => {
   })
 
   it('maps cross-timezone meeting planner rows and formatted schedule', () => {
-    const base = new Date('2026-06-15T00:00:00Z')
+    const base = new Date('2026-06-15T13:00:00Z')
     const rows = buildMeetingPlannerRows(
       ['Asia/Shanghai', 'Europe/London', 'America/New_York'],
       base,
       'Asia/Shanghai',
-      21 * 60, // 21:00 Beijing = 14:00 London (BST) = 09:00 New York (EDT)
+      // 21:00 Beijing = 14:00 London (BST) = 09:00 New York (EDT)
       'zh-CN',
     )
     expect(rows[0].hmStr).toBe('21:00')
@@ -243,5 +246,33 @@ describe('date diff, offset calculator, and storage', () => {
     const recovered = loadStudioState()
     expect(recovered.timers.length).toBeGreaterThanOrEqual(3)
     expect(recovered.activeView).toBe('countdown')
+  })
+})
+
+describe('strict calendar and daylight saving transitions', () => {
+  it('rejects invalid dates, gap times and malformed offsets instead of normalizing them', () => {
+    for (const input of ['2026-02-29 10:00', '2026-04-31', '2026-02-29T10:00Z', '2026-03-08 24:00', '2026-01-01T12:00+24:30']) {
+      expect(dateTimeOptions(input, 'America/New_York')).toBeNull()
+      expect(calculateTimeDiff(input, '2026-03-01')).toBeNull()
+    }
+    expect(dateTimeOptions('2026-03-08 02:30', 'America/New_York')).toEqual([])
+    expect(dateTimeOptions('2011-12-30 12:00', 'Pacific/Apia')).toEqual([])
+    expect(dateTimeOptions('2024-02-29 23:59:59', 'UTC')?.[0].toISOString()).toBe('2024-02-29T23:59:59.000Z')
+  })
+
+  it('preserves explicit instants and handles fractional-hour zones and year boundaries', () => {
+    expect(dateTimeOptions('2026-11-01T01:30:00.123-0500', 'America/New_York')?.[0].toISOString()).toBe('2026-11-01T06:30:00.123Z')
+    expect(dateTimeOptions('2026-04-05 01:45', 'Australia/Lord_Howe')?.length).toBe(2)
+    expect(convertTimezoneDateTime('2026-12-31 23:55', 'Asia/Kolkata', 'Asia/Kathmandu')).toMatchObject({
+      targetDateTime: '2027-01-01 00:10:00', targetUtcOffset: 'UTC+05:45', dayDelta: 1, hourDiff: 0.25,
+    })
+    expect(formatRelativeOffset(345)).toBe('+5.75h')
+  })
+
+  it('matches full thirty-minute work slots including quarter-hour offsets', () => {
+    const shared = commonWorkSlots('2026-12-31', 'Asia/Kolkata', ['Asia/Kolkata', 'Asia/Kathmandu'])
+    expect(shared[0]).toBe('09:00')
+    expect(shared.at(-1)).toBe('17:00')
+    expect(commonWorkSlots('2026-03-09', 'Asia/Shanghai', ['Asia/Shanghai', 'America/New_York'])).toEqual([])
   })
 })

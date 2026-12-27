@@ -1,3 +1,4 @@
+import { parseDurationExpression } from '../src/lib/time'
 import fs from 'node:fs'
 import path from 'node:path'
 import vm from 'node:vm'
@@ -120,4 +121,16 @@ describe('utools/preload.js bridge', () => {
     expect(exports.parseDurationExpression('15分钟')).toBe(15 * 60_000)
     expect(exports.parseDurationExpression('02:30')).toBe(150_000)
   })
+})
+
+it('keeps main search, the input and preload in sync on compound and invalid durations', () => {
+  const { exports } = loadPreloadSandbox(undefined)
+  const manifest = JSON.parse(fs.readFileSync(path.resolve('utools/plugin.json'), 'utf8'))
+  const command = manifest.features.find((f: { code: string }) => f.code === 'time-quick').cmds[0]
+  const re = new RegExp(command.match.slice(1, -2), 'i')
+  for (const value of ['1h30m', '1小时 30分', '1h 2m 3s', '05:00', '1:30:15', '1.5 HOURS 3 minutes 8 seconds', '10:75', 'hello', '1:2:03', '2026-01-01 09:30']) {
+    const duration = parseDurationExpression(value)
+    expect(exports.parseDurationExpression(value)).toBe(duration)
+    expect(value.length <= command.maxLength && re.test(value)).toBe(duration !== null)
+  }
 })

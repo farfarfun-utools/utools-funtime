@@ -146,21 +146,23 @@ export function getWorkHourStatus(hour: number): WorkHourStatus {
   return 'night'
 }
 
+const formatters = new Map<string, Intl.DateTimeFormat>()
+
 export function getZonedDateParts(
   date: Date,
   timeZone: string,
   locale: 'zh-CN' | 'en' = 'zh-CN',
 ): ZonedDateParts {
-  const formatter = new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hourCycle: 'h23',
-  })
+  const key = `${timeZone}/${locale}`
+  let formatter = formatters.get(key)
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale === 'en' ? 'en-US' : 'zh-CN', {
+      timeZone, year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+    })
+    if (formatters.size >= 64) formatters.clear()
+    formatters.set(key, formatter)
+  }
   const parts = formatter.formatToParts(date)
   const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0)
   const year = get('year')
@@ -170,10 +172,7 @@ export function getZonedDateParts(
   const minute = get('minute')
   const second = get('second')
 
-  const weekday = new Intl.DateTimeFormat(locale === 'en' ? 'en-US' : 'zh-CN', {
-    timeZone,
-    weekday: 'short',
-  }).format(date)
+  const weekday = parts.find(p => p.type === 'weekday')?.value ?? ''
 
   return {
     year,
@@ -185,17 +184,26 @@ export function getZonedDateParts(
     weekday,
     timeStr: `${pad2(hour)}:${pad2(minute)}:${pad2(second)}`,
     hmStr: `${pad2(hour)}:${pad2(minute)}`,
-    dateStr: `${year}-${pad2(month)}-${pad2(day)}`,
+    dateStr: `${String(year).padStart(4, '0')}-${pad2(month)}-${pad2(day)}`,
     isDaytime: hour >= 6 && hour < 18,
     workStatus: getWorkHourStatus(hour),
   }
 }
 
+function wallMillis(year: number, month: number, day: number, hour: number, minute: number, second: number): number {
+  const value = new Date(0)
+  value.setUTCFullYear(year, month - 1, day)
+  value.setUTCHours(hour, minute, second, 0)
+  return value.getTime()
+}
+
+function offsetMs(date: Date, timeZone: string): number {
+  const p = getZonedDateParts(date, timeZone)
+  return wallMillis(p.year, p.month, p.day, p.hour, p.minute, p.second) - Math.floor(date.getTime() / 1000) * 1000
+}
+
 export function getUtcOffsetMinutes(date: Date, timeZone: string): number {
-  const parts = getZonedDateParts(date, timeZone)
-  const asUtc = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second)
-  const roundedDateMs = Math.floor(date.getTime() / 1000) * 1000
-  return Math.round((asUtc - roundedDateMs) / 60_000)
+  return Math.round(offsetMs(date, timeZone) / 60_000)
 }
 
 export function formatUtcOffset(offsetMinutes: number): string {
@@ -210,11 +218,7 @@ export function formatRelativeOffset(diffMinutes: number): string {
   if (diffMinutes === 0) return '+0h'
   const sign = diffMinutes > 0 ? '+' : '-'
   const abs = Math.abs(diffMinutes)
-  const h = abs / 60
-  if (Number.isInteger(h)) {
-    return `${sign}${h}h`
-  }
-  return `${sign}${h.toFixed(1)}h`
+  return `${sign}${Number((abs / 60).toFixed(2))}h`
 }
 
 function compareYmd(a: { year: number; month: number; day: number }, b: { year: number; month: number; day: number }): number {
@@ -259,27 +263,29 @@ export function getCityClockSnapshot(
   }
 }
 
-export function zonedWallClockToDate(
-  year: number,
-  month: number,
-  day: number,
-  hour: number,
-  minute: number,
-  second: number,
-  timeZone: string,
-): Date {
-  const targetUtc = Date.UTC(year, month - 1, day, hour, minute, second)
-  let guess = targetUtc
-  for (let i = 0; i < 3; i += 1) {
-    const offsetMin = getUtcOffsetMinutes(new Date(guess), timeZone)
-    const next = targetUtc - offsetMin * 60_000
-    if (Math.abs(next - guess) < 1000) {
-      guess = next
-      break
-    }
-    guess = next
+// null 表示日期或格式无效，空数组是当地跳过的时间，重复时刻按实际先后返回。
+export function dateTimeOptions(raw: string, timeZone: string): Date[] | null {
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s](\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}:?\d{2})?)?$/i.exec(raw.trim())
+  if (!m) return null
+  const [, y, mo, d, h = '0', mi = '0', s = '0', fraction = '', zone] = m
+  const wall = wallMillis(+y, +mo, +d, +h, +mi, +s)
+  const check = new Date(wall)
+  if (!+y || check.getUTCFullYear() !== +y || check.getUTCMonth() + 1 !== +mo || check.getUTCDate() !== +d ||
+    +h > 23 || +mi > 59 || +s > 59) return null
+  const ms = Number(fraction.padEnd(3, '0').slice(0, 3))
+  if (zone) {
+    if (zone.toUpperCase() === 'Z') return [new Date(wall + ms)]
+    const hours = Number(zone.slice(1, 3))
+    const minutes = Number(zone.slice(-2))
+    if (hours > 23 || minutes > 59) return null
+    const offset = (hours * 60 + minutes) * (zone.startsWith('-') ? -1 : 1)
+    return [new Date(wall + ms - offset * 60_000)]
   }
-  return new Date(guess)
+  // 用变更前后的实际偏移反推，再回读来源时区，兼容半小时跳变和整日跳过。
+  const offsets = new Set([-36, 0, 36].map(hours => offsetMs(new Date(wall + hours * 3600_000), timeZone)))
+  return [...offsets].map(offset => new Date(wall + ms - offset))
+    .filter(date => date.getTime() + offsetMs(date, timeZone) === wall + ms)
+    .sort((a, b) => a.getTime() - b.getTime())
 }
 
 export interface TimezoneConversionResult {
@@ -299,47 +305,32 @@ export function convertTimezoneDateTime(
   dateTimeStr: string,
   fromQuery: string,
   toQuery: string,
-): TimezoneConversionResult | { error: string } {
+): TimezoneConversionResult | { error: string; choices?: TimezoneConversionResult[] } {
   const fromResolved = resolveTimeZone(fromQuery)
   if (!fromResolved) return { error: `Unknown source timezone: "${fromQuery}"` }
   const toResolved = resolveTimeZone(toQuery)
   if (!toResolved) return { error: `Unknown target timezone: "${toQuery}"` }
 
-  const raw = dateTimeStr.trim()
-  if (!raw) return { error: 'Empty datetime string' }
-
-  let instant: Date
-  if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw)) {
-    const parsed = new Date(raw)
-    if (Number.isNaN(parsed.getTime())) {
-      return { error: `Invalid ISO datetime: "${dateTimeStr}"` }
-    }
-    instant = parsed
-  } else {
-    const m = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/.exec(raw)
-    if (!m) {
-      return { error: `Unsupported datetime format: "${dateTimeStr}". Use YYYY-MM-DD HH:mm[:ss]` }
-    }
-    const year = Number(m[1])
-    const month = Number(m[2])
-    const day = Number(m[3])
-    const hour = m[4] !== undefined ? Number(m[4]) : 0
-    const minute = m[5] !== undefined ? Number(m[5]) : 0
-    const second = m[6] !== undefined ? Number(m[6]) : 0
-    if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) {
-      return { error: `Out-of-range date/time components in "${dateTimeStr}"` }
-    }
-    instant = zonedWallClockToDate(year, month, day, hour, minute, second, fromResolved.timeZone)
+  const options = dateTimeOptions(dateTimeStr, fromResolved.timeZone)
+  if (!options) return { error: 'Invalid calendar date or time. Use YYYY-MM-DD HH:mm[:ss] or ISO with offset.' }
+  if (!options.length) return { error: `Nonexistent local time in ${fromResolved.timeZone}. Choose another time.` }
+  const results = options.map(instant => describeInstant(instant, fromResolved.timeZone, toResolved.timeZone))
+  if (results.length > 1) return {
+    error: 'Ambiguous local time. Choose an offset or retry with one of the isoUtc values.',
+    choices: results,
   }
+  return results[0]
+}
 
-  const srcParts = getZonedDateParts(instant, fromResolved.timeZone)
-  const dstParts = getZonedDateParts(instant, toResolved.timeZone)
-  const srcOffset = getUtcOffsetMinutes(instant, fromResolved.timeZone)
-  const dstOffset = getUtcOffsetMinutes(instant, toResolved.timeZone)
+function describeInstant(instant: Date, fromTimeZone: string, toTimeZone: string): TimezoneConversionResult {
+  const srcParts = getZonedDateParts(instant, fromTimeZone)
+  const dstParts = getZonedDateParts(instant, toTimeZone)
+  const srcOffset = getUtcOffsetMinutes(instant, fromTimeZone)
+  const dstOffset = getUtcOffsetMinutes(instant, toTimeZone)
 
   return {
-    fromTimeZone: fromResolved.timeZone,
-    toTimeZone: toResolved.timeZone,
+    fromTimeZone,
+    toTimeZone,
     sourceDateTime: `${srcParts.dateStr} ${srcParts.timeStr}`,
     targetDateTime: `${dstParts.dateStr} ${dstParts.timeStr}`,
     sourceUtcOffset: formatUtcOffset(srcOffset),
@@ -353,24 +344,10 @@ export function convertTimezoneDateTime(
 
 export function buildMeetingPlannerRows(
   zones: string[],
-  baseDate: Date,
+  instant: Date,
   refTimeZone: string,
-  refMinutesOfDay: number,
   locale: 'zh-CN' | 'en' = 'zh-CN',
 ): MeetingPlannerRow[] {
-  const refParts = getZonedDateParts(baseDate, refTimeZone, locale)
-  const clampedMin = Math.max(0, Math.min(23 * 60 + 30, Math.round(refMinutesOfDay)))
-  const refHour = Math.floor(clampedMin / 60)
-  const refMinute = clampedMin % 60
-  const instant = zonedWallClockToDate(
-    refParts.year,
-    refParts.month,
-    refParts.day,
-    refHour,
-    refMinute,
-    0,
-    refTimeZone,
-  )
   const anchorParts = getZonedDateParts(instant, refTimeZone, locale)
 
   return zones.map((tz) => {
@@ -395,11 +372,25 @@ export function buildMeetingPlannerRows(
   })
 }
 
+// 在参考城市的整点和半点中，找出所有城市都能完整容纳的 30 分钟。
+export function commonWorkSlots(date: string, refZone: string, zones: string[]): string[] {
+  const slots: string[] = []
+  for (let start = 9 * 60; start < 18 * 60; start += 30) {
+    const time = `${pad2(Math.floor(start / 60))}:${pad2(start % 60)}`
+    const options = dateTimeOptions(`${date}T${time}`, refZone)
+    if (options?.length !== 1) continue
+    const end = new Date(options[0].getTime() + 30 * 60_000 - 1)
+    if (zones.length && zones.every(zone => [options[0], end].every(instant =>
+      getZonedDateParts(instant, zone).workStatus === 'work'))) slots.push(time)
+  }
+  return slots
+}
+
 export function formatMeetingScheduleText(rows: MeetingPlannerRow[], locale: 'zh-CN' | 'en' = 'zh-CN'): string {
   const header = locale === 'en' ? 'Cross-Timezone Schedule (FunTime)' : '跨时区会议时间对照（FunTime）'
   const lines = rows.map((r) => {
     const city = locale === 'en' ? r.nameEn : r.nameZh
-    const dayTag = r.dayDelta > 0 ? ' (+1d)' : r.dayDelta < 0 ? ' (-1d)' : ''
+    const dayTag = r.dayDelta ? ` (${r.dayDelta > 0 ? '+' : ''}${r.dayDelta}d)` : ''
     return `- ${city} (${r.utcOffsetStr}): ${r.dateStr} ${r.hmStr}${dayTag}`
   })
   return [header, ...lines].join('\n')
