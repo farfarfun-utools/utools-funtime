@@ -23,8 +23,16 @@
         "分秒必争",
         "FunTime",
         "倒计时",
-        "计时器",
-        "世界时钟"
+        "计时器"
+      ]
+    },
+    {
+      "code": "time-worldclock",
+      "explain": "查看各地时间、安排跨时区会议",
+      "cmds": [
+        "世界时钟",
+        "跨时区会议",
+        "world clock"
       ]
     },
     {
@@ -62,10 +70,10 @@
       "cmds": [
         {
           "type": "regex",
-          "label": "快速开启倒计时",
-          "match": "/^\\s*(\\d+(?:\\.\\d+)?\\s*(?:h|hr|hrs|hour|hours|m|min|mins|minute|minutes|s|sec|secs|秒|分|分钟|小时|时)|\\d{1,2}:\\d{2}(?::\\d{2})?)\\s*$/i",
+          "label": "快速开启倒计时（如 1h30m 或 05:00 分秒）",
+          "match": "/^\\s*(?:(?:\\d+(?:\\.\\d+)?\\s*(?:hours?|hrs?|h|小时|时|minutes?|mins?|m|分钟|分|seconds?|secs?|s|秒)\\s*)+|(?:[0-5]?\\d|\\d{1,2}:[0-5]\\d):[0-5]\\d\\s*)$/i",
           "minLength": 2,
-          "maxLength": 24
+          "maxLength": 48
         }
       ]
     }
@@ -88,7 +96,7 @@
       }
     },
     "convert_timezone": {
-      "description": "离线在源时区与目标 IANA 时区之间转换指定日期时间，自动处理夏令时与跨日偏移。",
+      "description": "转换日期时间并检查夏令时。不存在的时刻返回错误，重复的时刻返回两个 choices，请确认 UTC 偏移后用所选 isoUtc 重试。",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,

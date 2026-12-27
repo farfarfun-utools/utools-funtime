@@ -1,10 +1,15 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import AppIcon from '../AppIcon.vue'
 import { t } from '../../lib/i18n'
 import type { Locale } from '../../lib/storage'
 import {
   buildMeetingPlannerRows,
+  commonWorkSlots,
+  dateTimeOptions,
+  formatUtcOffset,
+  getUtcOffsetMinutes,
+  getZonedDateParts,
   formatMeetingScheduleText,
   getCityClockSnapshot,
   getLocalTimeZone,
@@ -25,9 +30,11 @@ const emit = defineEmits<{
   copy: [text: string, label?: string]
 }>()
 
+const planning = defineModel<boolean>('planning', { default: false })
 const searchQuery = ref('')
 const searchHint = ref('')
-const sliderMinutes = ref(10 * 60) // 10:00 reference meeting slot
+const meetingTime = ref('10:00')
+const chosenInstant = ref('')
 const refZone = ref(props.pinnedZones[0] || 'Asia/Shanghai')
 const localTz = getLocalTimeZone()
 
@@ -39,7 +46,7 @@ const effectiveRefZone = computed(() =>
 
 const citySnapshots = computed(() =>
   props.pinnedZones.map((tz) => ({
-    ...getCityClockSnapshot(tz, nowDate.value, props.locale),
+    ...getCityClockSnapshot(tz, nowDate.value, props.locale, localTz),
     isLocal: tz.toLowerCase() === localTz.toLowerCase(),
   })),
 )
@@ -77,27 +84,46 @@ const searchResults = computed(() => {
   return []
 })
 
-const plannerRows = computed(() =>
-  buildMeetingPlannerRows(
-    props.pinnedZones,
-    nowDate.value,
-    effectiveRefZone.value,
-    sliderMinutes.value,
-    props.locale,
-  ),
-)
-
-const sliderLabel = computed(() => {
-  const h = Math.floor(sliderMinutes.value / 60)
-  const m = sliderMinutes.value % 60
-  return `${pad2(h)}:${pad2(m)}`
+const today = computed(() => getZonedDateParts(nowDate.value, effectiveRefZone.value).dateStr)
+const selectedDate = ref<string | null>(null)
+const meetingDate = computed({
+  get: () => selectedDate.value ?? today.value,
+  set: (date: string) => { selectedDate.value = date },
 })
+watch(effectiveRefZone, zone => { refZone.value = zone })
+watch([meetingDate, meetingTime, effectiveRefZone], () => { chosenInstant.value = '' })
+const sliderMinutes = computed({
+  get: () => {
+    const [h, m] = meetingTime.value.split(':').map(Number)
+    return h * 60 + m || 0
+  },
+  set: (minutes: number) => { meetingTime.value = `${pad2(Math.floor(minutes / 60))}:${pad2(minutes % 60)}` },
+})
+const options = computed(() => dateTimeOptions(`${meetingDate.value}T${meetingTime.value}`, effectiveRefZone.value))
+const plannerRows = computed(() => {
+  const times = options.value
+  const instant = times?.length === 1 ? times[0] : times?.find(time => time.toISOString() === chosenInstant.value)
+  return instant ? buildMeetingPlannerRows(props.pinnedZones, instant, effectiveRefZone.value, props.locale) : []
+})
+const excluded = ref(new Set<string>())
+const participants = computed(() => props.pinnedZones.filter(zone => zone === effectiveRefZone.value || !excluded.value.has(zone)))
+const slots = computed(() => commonWorkSlots(meetingDate.value, effectiveRefZone.value, participants.value))
+
+function toggleZone(zone: string) {
+  if (excluded.value.has(zone)) excluded.value.delete(zone)
+  else excluded.value.add(zone)
+}
 
 function handleSelectCity(tz: string) {
   if (props.pinnedZones.includes(tz)) {
     searchHint.value = props.locale === 'en' ? 'Timezone already pinned' : '该时区已在看板中'
     return
   }
+  if (props.pinnedZones.length >= 10) {
+    searchHint.value = props.locale === 'en' ? 'Pin up to 10 cities' : '看板最多保存 10 座城市'
+    return
+  }
+  excluded.value.delete(tz)
   emit('add-zone', tz)
   searchQuery.value = ''
   searchHint.value = ''
@@ -124,13 +150,18 @@ function handleSearchEnter() {
 }
 
 function handleCopySchedule() {
-  const text = formatMeetingScheduleText(plannerRows.value, props.locale)
+  if (!plannerRows.value.length) return
+  const text = formatMeetingScheduleText(plannerRows.value.filter(row => participants.value.includes(row.timeZone)), props.locale)
   emit('copy', text, props.locale === 'en' ? 'Schedule' : '跨时区日程')
 }
 </script>
 
 <template>
-  <div class="world-layout">
+  <div class="world-layout" :class="{ planning }">
+    <div class="world-tabs">
+      <button type="button" class="btn btn-sm" :aria-pressed="!planning" @click="planning = false">{{ t(locale, 'nav.worldclock') }}</button>
+      <button type="button" class="btn btn-sm meeting-toggle" :aria-pressed="planning" @click="planning = true">{{ locale === 'en' ? 'Plan meeting' : '安排会议' }}</button>
+    </div>
     <!-- Top Search & Add City Bar -->
     <div class="search-bar-wrap">
       <div class="search-box">
@@ -256,31 +287,54 @@ function handleCopySchedule() {
           type="button"
           class="btn btn-sm btn-primary"
           data-testid="copy-schedule-btn"
+          :disabled="!plannerRows.length"
           @click="handleCopySchedule"
         >
           <AppIcon name="copy" :size="12" />
-          {{ t(locale, 'world.copySchedule') }}
+          {{ t(locale, 'world.copySchedule') }} ({{ participants.length }})
         </button>
       </div>
 
       <div class="slider-bar">
-        <select v-model="refZone" class="select ref-select">
+        <select v-model="refZone" class="select ref-select" :aria-label="locale === 'en' ? 'Reference city' : '参考城市'">
           <option v-for="snap in citySnapshots" :key="snap.timeZone" :value="snap.timeZone">
             {{ locale === 'en' ? snap.nameEn : snap.nameZh }}
           </option>
         </select>
-
+        <input v-model="meetingDate" class="input meeting-date" type="date" min="0001-01-01" max="9999-12-31" :aria-label="locale === 'en' ? 'Meeting date' : '会议日期'">
+        <input v-model="meetingTime" class="input meeting-time" type="time" :aria-label="locale === 'en' ? 'Local meeting time' : '当地会议时间'">
         <input
           v-model.number="sliderMinutes"
           type="range"
           min="0"
-          max="1410"
-          step="30"
+          max="1439"
+          step="1"
           class="meeting-slider"
           data-testid="meeting-slider"
-        />
-
-        <span class="slider-time mono">{{ sliderLabel }}</span>
+          :aria-label="locale === 'en' ? 'Meeting time' : '调整会议时间'"
+          :aria-valuetext="meetingTime"
+        >
+      </div>
+      <p v-if="!options" class="time-status" role="alert">{{ locale === 'en' ? 'Enter a valid date and time.' : '请填写有效的日期和时间。' }}</p>
+      <p v-else-if="!options.length" class="time-status" role="alert">{{ locale === 'en' ? 'This time does not exist in the reference city. Pick another time.' : '参考城市跳过了这个时刻，请重新选择。' }}</p>
+      <div v-else-if="options.length > 1" class="time-status" role="group" :aria-label="locale === 'en' ? 'UTC offset' : 'UTC 偏移'">
+        {{ locale === 'en' ? 'Time occurs twice. Choose an offset' : '该时间出现两次，请选择偏移' }}
+        <button
+          v-for="time in options" :key="time.toISOString()" type="button" class="btn btn-sm"
+          :aria-pressed="chosenInstant === time.toISOString()" @click="chosenInstant = time.toISOString()"
+        >
+          {{ formatUtcOffset(getUtcOffsetMinutes(time, effectiveRefZone)) }}
+        </button>
+      </div>
+      <div v-if="meetingDate" class="common-slots">
+        <span>{{ locale === 'en' ? 'Shared hours · 30 min' : '共同工作时段 · 30 分钟' }}</span>
+        <span v-if="!slots.length">{{ locale === 'en' ? 'No overlap' : '无交集' }}</span>
+        <button
+          v-for="slot in slots" :key="slot" type="button" class="btn btn-sm mono"
+          :aria-pressed="meetingTime === slot" @click="meetingTime = slot"
+        >
+          {{ slot }}
+        </button>
       </div>
 
       <div class="planner-rows">
@@ -289,6 +343,14 @@ function handleCopySchedule() {
           :key="row.timeZone"
           class="planner-row"
         >
+          <input
+            type="checkbox"
+            class="participate"
+            :aria-label="(locale === 'en' ? 'Include ' + row.nameEn : '参会城市 ' + row.nameZh)"
+            :checked="participants.includes(row.timeZone)"
+            :disabled="row.timeZone === effectiveRefZone"
+            @change="toggleZone(row.timeZone)"
+          >
           <div class="planner-city">
             <span class="p-name">{{ locale === 'en' ? row.nameEn : row.nameZh }}</span>
             <span class="p-tz mono">{{ row.utcOffsetStr }}</span>
@@ -314,8 +376,7 @@ function handleCopySchedule() {
               "
             >
               {{ row.hmStr }}
-              <template v-if="row.dayDelta > 0"> +1d</template>
-              <template v-else-if="row.dayDelta < 0"> -1d</template>
+              <template v-if="row.dayDelta"> {{ row.dayDelta > 0 ? '+' : '' }}{{ row.dayDelta }}d</template>
             </span>
           </div>
         </div>
@@ -331,6 +392,7 @@ function handleCopySchedule() {
   gap: 10px;
   height: 100%;
   min-height: 0;
+  overflow-y: auto;
 }
 
 .search-bar-wrap {
@@ -531,8 +593,8 @@ function handleCopySchedule() {
 }
 
 .planner-card {
-  flex: 1;
-  min-height: 0;
+  flex: 1 0 auto;
+  min-height: 170px;
   padding: 10px 13px;
   display: flex;
   flex-direction: column;
@@ -587,33 +649,24 @@ function handleCopySchedule() {
 }
 
 .slider-bar {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(80px, 1fr) 140px 104px minmax(100px, 2fr);
   align-items: center;
-  gap: 10px;
-  padding: 6px 10px;
+  gap: 8px;
+  padding: 6px 8px;
   border-radius: 8px;
   background: var(--bg-subtle);
   border: 1px solid var(--border);
 }
 
-.ref-select {
-  height: 26px;
-  font-size: 12px;
-  max-width: 140px;
-}
-
-.meeting-slider {
-  flex: 1;
-  min-width: 0;
-}
-
-.slider-time {
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--accent);
-  min-width: 46px;
-  text-align: right;
-}
+.slider-bar > * { min-width: 0; width: 100%; font-size: 12px; }
+.slider-bar .input, .slider-bar .select { height: 30px; padding: 3px 5px; }
+.meeting-slider { accent-color: var(--accent); margin: 0; }
+.common-slots, .time-status { display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 1.5; }
+.common-slots { flex-wrap: wrap; flex-shrink: 0; white-space: nowrap; color: var(--text-secondary); }
+.common-slots > * { flex: none; }
+.time-status { flex-wrap: wrap; color: var(--text-primary); margin: 0; }
+.world-layout button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
 
 .planner-rows {
   flex: 1;
@@ -626,7 +679,7 @@ function handleCopySchedule() {
 
 .planner-row {
   display: grid;
-  grid-template-columns: 148px minmax(0, 1fr) 82px;
+  grid-template-columns: 16px 140px minmax(0, 1fr) 82px;
   align-items: center;
   gap: 10px;
   padding: 2px 2px;
@@ -698,19 +751,28 @@ function handleCopySchedule() {
   justify-content: flex-end;
 }
 
-@media (max-width: 640px) {
+.participate { margin: 0; width: 15px; height: 15px; accent-color: var(--accent); }
+.world-tabs { display: none; }
+@media (max-width: 700px) {
+  .world-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .planning .clock-grid, .planning .search-bar-wrap, .world-layout:not(.planning) .planner-card { display: none; }
   .clock-grid {
     grid-template-columns: 1fr;
   }
-  .world-layout {
-    overflow-y: auto;
-  }
+  .slider-bar { grid-template-columns: minmax(0, 1fr) 132px 90px; gap: 6px; }
+  .meeting-slider { grid-column: 1 / -1; height: 26px; }
+  .planner-card { padding: 9px; }
+  .planner-head { flex-wrap: wrap; }
   .planner-row {
-    grid-template-columns: 105px minmax(0, 1fr) 74px;
+    grid-template-columns: 16px 98px minmax(0, 1fr) 74px;
     gap: 6px;
   }
   .legend-pills {
     display: none;
   }
+}
+@media (max-width: 440px) {
+  .slider-bar { grid-template-columns: 1fr 1fr; }
+  .meeting-date { grid-column: 1 / -1; grid-row: 1; }
 }
 </style>

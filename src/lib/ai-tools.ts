@@ -86,7 +86,7 @@ export function convertTimezoneTool(params: unknown) {
   }
   const result = convertTimezoneDateTime(rec.datetime, rec.from, rec.to)
   if ('error' in result) {
-    return { ok: false as const, error: result.error }
+    return { ok: false as const, ...result }
   }
   return {
     ok: true as const,

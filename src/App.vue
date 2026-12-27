@@ -32,6 +32,7 @@ import logoUrl from '../utools/logo.png'
 
 const state = reactive(loadStudioState())
 const nowMs = ref(Date.now())
+const planning = ref(false)
 const sidebarCollapsed = ref(false)
 const toastText = ref('')
 const widgetOpen = ref(false)
@@ -62,8 +63,9 @@ const stopwatchElapsedMs = computed(() => {
 })
 
 const localTz = getLocalTimeZone()
+const clockSecond = computed(() => Math.floor(nowMs.value / 1000) * 1000)
 const localClock = computed(() => {
-  const d = new Date(nowMs.value)
+  const d = new Date(clockSecond.value)
   return {
     parts: getZonedDateParts(d, localTz, state.settings.locale),
     utcOffset: formatUtcOffset(getUtcOffsetMinutes(d, localTz)),
@@ -419,10 +421,10 @@ function closeFloatingWidget() {
 async function copyText(text: string, label?: string) {
   try {
     if (window.utools?.copyText) {
-      window.utools.copyText(text)
+      if ((await window.utools.copyText(text)) === false) throw new Error('Copy failed')
     } else if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text)
-    }
+    } else throw new Error('Clipboard unavailable')
     const prefix = state.settings.locale === 'en' ? 'Copied' : '已复制'
     showToast(label ? `${prefix} ${label}` : `${prefix} ${text.slice(0, 32)}`)
   } catch {
@@ -504,6 +506,11 @@ onMounted(() => {
 
   if (window.funtime?.onEnter) {
     unsubscribeEnter = window.funtime.onEnter((action) => {
+      if (action.code === 'time-worldclock' || (action.code === 'funtime' && action.payload === '世界时钟')) {
+        planning.value = action.payload === '跨时区会议'
+        state.activeView = 'worldclock'
+        return
+      }
       if (action.code === 'time-stopwatch') {
         state.activeView = 'stopwatch'
         return
@@ -722,7 +729,8 @@ onBeforeUnmount(() => {
         <WorldClockView
           v-else-if="state.activeView === 'worldclock'"
           :pinned-zones="state.pinnedZones"
-          :now-ms="nowMs"
+          v-model:planning="planning"
+          :now-ms="clockSecond"
           :locale="state.settings.locale"
           @add-zone="addZone"
           @remove-zone="removeZone"

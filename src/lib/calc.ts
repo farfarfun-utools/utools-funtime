@@ -1,4 +1,5 @@
 import { pad2 } from './time'
+import { dateTimeOptions, getLocalTimeZone } from './worldclock'
 
 export interface TimeDiffResult {
   direction: 'forward' | 'backward' | 'same'
@@ -42,9 +43,8 @@ export function parseFlexibleTimestamp(raw: string): Date | null {
     return Number.isNaN(d.getTime()) ? null : d
   }
 
-  const normalized = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/.test(text) ? text.replace(/\s+/, 'T') : text
-  const d = new Date(normalized)
-  return Number.isNaN(d.getTime()) ? null : d
+  const options = dateTimeOptions(text, getLocalTimeZone())
+  return options?.length === 1 ? options[0] : null
 }
 
 export function toLocalDateTimeInputValue(date: Date): string {
